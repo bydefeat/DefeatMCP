@@ -1,0 +1,37 @@
+{
+  "name": "@bydefeat/defeat.mcp",
+  "version": "1.0.0",
+  "description": "Model Context Protocol server for DefeatScript: lets AI assistants search the functions and docs, check code and run it in a sandbox.",
+  "type": "module",
+  "license": "LGPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bydefeat/DefeatMCP.git"
+  },
+  "bin": {
+    "defeat-mcp": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "COPYING"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc",
+    "lint": "biome check .",
+    "build": "rm -rf dist && bun build src/cli.ts --outdir dist --target node --format esm --external @bydefeat/defeatscript",
+    "smoke": "node test/smoke.mjs"
+  },
+  "dependencies": {
+    "@bydefeat/defeatscript": "^1.2.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@bydefeat/defeatscript": "file:../DefeatScript",
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}
