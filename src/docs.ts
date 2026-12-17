@@ -106,7 +106,7 @@ export class Docs {
           title: `${pkg} ${tab} reference`,
           path,
           package: pkg,
-          description: `Index of every ${pkg} ${tab}`,
+          description: `Index of all ${pkg} ${tab}`,
         })
       }
     }

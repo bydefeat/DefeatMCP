@@ -76,15 +76,15 @@ async function locate(specifier: string, root: string): Promise<string> {
   return createRequire(join(root, "package.json")).resolve(specifier)
 }
 
-async function packageOf(file: string): Promise<{ name?: string; version?: string }> {
-  for (let dir = dirname(file); ; dir = dirname(dir)) {
+async function packageOf(start: string, walk: boolean): Promise<{ name?: string; version?: string }> {
+  for (let dir = start; ; dir = dirname(dir)) {
     const text = await readFile(join(dir, "package.json"), "utf8").catch(() => undefined)
     if (text) {
       const pkg = JSON.parse(text) as { name?: unknown; version?: unknown }
       if (typeof pkg.name === "string")
         return { name: pkg.name, version: typeof pkg.version === "string" ? pkg.version : undefined }
     }
-    if (dirname(dir) === dir) return {}
+    if (!walk || dirname(dir) === dir) return {}
   }
 }
 
@@ -111,7 +111,11 @@ async function loadExtension(specifier: string, root: string): Promise<Extension
   const ext = (await mod.definitions()) as { functions?: unknown; events?: unknown }
   const functions = flatten(ext?.functions).filter(validDef)
   if (!functions.length) throw new Error("definitions() returned no DefeatScript functions")
-  const info = await packageOf(file)
+  const local = specifier.startsWith(".") || isAbsolute(specifier)
+  const own = resolve(root, specifier)
+  const info = local
+    ? await packageOf((await stat(own)).isDirectory() ? own : dirname(own), false)
+    : await packageOf(dirname(file), true)
   return {
     specifier,
     package: info.name ?? specifier,
