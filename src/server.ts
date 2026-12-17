@@ -64,13 +64,13 @@ export function createServer(options: Options) {
   const byName = new Map(tools.map((t) => [t.name, t]))
   const toolList = tools.map(({ run: _run, ...t }) => t)
 
-  const call = async (params: Message) => {
+  const call = async (params: Message, signal?: AbortSignal) => {
     const name = params.name
     if (typeof name !== "string") throw new RpcError(INVALID_PARAMS, "params.name must be a string")
     const tool = byName.get(name)
     if (!tool) throw new RpcError(INVALID_PARAMS, `Unknown tool: ${name}`)
     try {
-      const result = await tool.run(validate(tool, params.arguments))
+      const result = await tool.run(validate(tool, params.arguments), signal)
       if (isObject(result) && typeof result.markdown === "string")
         return { content: [{ type: "text", text: result.markdown }] }
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], structuredContent: result }
@@ -80,7 +80,7 @@ export function createServer(options: Options) {
     }
   }
 
-  const methods: Record<string, (params: Message) => unknown> = {
+  const methods: Record<string, (params: Message, signal?: AbortSignal) => unknown> = {
     initialize: (params) => {
       const asked = params.protocolVersion
       return {
@@ -114,7 +114,7 @@ export function createServer(options: Options) {
     },
   }
 
-  return async function handle(message: unknown): Promise<object | undefined> {
+  return async function handle(message: unknown, signal?: AbortSignal): Promise<object | undefined> {
     if (!isObject(message)) return errorOf(null, INVALID_REQUEST, "Invalid Request: expected a JSON-RPC object")
     const { id, method } = message
     const hasId = "id" in message
@@ -132,10 +132,12 @@ export function createServer(options: Options) {
         supported: SUPPORTED,
         requested: String(version),
       })
+    if (MODERN.includes(version as string) && !isObject(meta["io.modelcontextprotocol/clientCapabilities"]))
+      return errorOf(id as Id, INVALID_PARAMS, "_meta needs io.modelcontextprotocol/clientCapabilities")
     const fn = Object.hasOwn(methods, method) ? methods[method] : undefined
     if (!fn) return errorOf(id as Id, METHOD_NOT_FOUND, `Method not found: ${method}`)
     try {
-      const result = (await fn(params)) as Message
+      const result = (await fn(params, signal)) as Message
       return {
         jsonrpc: "2.0",
         id,
@@ -152,6 +154,7 @@ export function serveStdio(options: Options): void {
   const handle = createServer(options)
   const write = (msg: object) => process.stdout.write(`${JSON.stringify(msg)}\n`)
   const pending = new Set<Promise<void>>()
+  const running = new Map<unknown, AbortController>()
   const onLine = (line: string) => {
     if (!line.trim()) return
     let message: unknown
@@ -161,31 +164,49 @@ export function serveStdio(options: Options): void {
       write(errorOf(null, PARSE_ERROR, "Parse error"))
       return
     }
-    const job = handle(message)
-      .then((reply) => {
-        if (reply) write(reply)
+    const controller = new AbortController()
+    const id = isObject(message) ? message.id : undefined
+    if (isObject(message) && message.method === "notifications/cancelled" && isObject(message.params))
+      running.get(message.params.requestId)?.abort()
+    else if (id !== undefined) running.set(id, controller)
+    const reply =
+      Array.isArray(message) && message.length
+        ? Promise.all(message.map((m) => handle(m))).then((r) => {
+            const replies = r.filter(Boolean)
+            return replies.length ? replies : undefined
+          })
+        : handle(message, controller.signal)
+    const job = reply
+      .then((r) => {
+        if (r && !controller.signal.aborted) write(r)
       })
       .catch((e: unknown) => console.error(e))
-      .finally(() => pending.delete(job))
+      .finally(() => {
+        pending.delete(job)
+        if (running.get(id) === controller) running.delete(id)
+      })
     pending.add(job)
   }
   let buffer = ""
+  let skipping = false
   process.stdin.setEncoding("utf8")
   process.stdin.on("data", (chunk: string) => {
     buffer += chunk
     let at = buffer.indexOf("\n")
     while (at !== -1) {
-      onLine(buffer.slice(0, at).replace(/\r$/, ""))
+      if (!skipping) onLine(buffer.slice(0, at).replace(/\r$/, ""))
+      skipping = false
       buffer = buffer.slice(at + 1)
       at = buffer.indexOf("\n")
     }
     if (buffer.length > MAX_LINE) {
+      if (!skipping) write(errorOf(null, PARSE_ERROR, `Parse error: message longer than ${MAX_LINE} characters`))
       buffer = ""
-      write(errorOf(null, PARSE_ERROR, `Parse error: message longer than ${MAX_LINE} bytes`))
+      skipping = true
     }
   })
   process.stdin.on("end", async () => {
-    if (buffer.trim()) onLine(buffer)
+    if (buffer.trim() && !skipping) onLine(buffer)
     await Promise.allSettled([...pending])
     process.stdout.write("", () => process.exit(0))
   })

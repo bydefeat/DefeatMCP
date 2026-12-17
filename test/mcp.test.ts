@@ -4,17 +4,22 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 const repo = join(import.meta.dir, "..")
-type Msg = { id?: unknown; result?: Record<string, unknown>; error?: { code: number; message: string; data?: unknown } }
+type Msg = {
+  id?: unknown
+  batch?: Msg[]
+  result?: Record<string, unknown>
+  error?: { code: number; message: string; data?: unknown }
+}
 
 class Client {
   readonly proc: ReturnType<typeof Bun.spawn>
   private next = 1
   private readonly waiting = new Map<unknown, (m: Msg) => void>()
-  private readonly loose: Msg[] = []
+  readonly loose: Msg[] = []
   private readonly looseWaiters: ((m: Msg) => void)[] = []
 
-  constructor(args: string[]) {
-    this.proc = Bun.spawn([process.execPath, "dist/cli.js", ...args], {
+  constructor(args: string[], runtime = process.execPath) {
+    this.proc = Bun.spawn([runtime, "dist/cli.js", ...args], {
       cwd: repo,
       stdin: "pipe",
       stdout: "pipe",
@@ -30,7 +35,8 @@ class Client {
       buffer += decoder.decode(chunk, { stream: true })
       let at = buffer.indexOf("\n")
       while (at !== -1) {
-        const msg = JSON.parse(buffer.slice(0, at)) as Msg
+        const line = JSON.parse(buffer.slice(0, at)) as Msg | Msg[]
+        const msg = (Array.isArray(line) ? { id: "batch", batch: line } : line) as Msg
         buffer = buffer.slice(at + 1)
         at = buffer.indexOf("\n")
         const resolve = this.waiting.get(msg.id)
@@ -188,6 +194,47 @@ describe("protocol", () => {
     expect((await client.request("ping", undefined, "after")).id).toBe("after")
   })
 
+  test("batches", async () => {
+    client.send(
+      JSON.stringify([
+        { jsonrpc: "2.0", id: "b1", method: "ping" },
+        { jsonrpc: "2.0", method: "notifications/initialized" },
+        { jsonrpc: "2.0", id: "b2", method: "no/such" },
+      ]),
+    )
+    const batch = await client.other()
+    expect(batch.batch?.map((m) => m.id)).toEqual(["b1", "b2"])
+    expect(batch.batch?.[1]?.error?.code).toBe(-32601)
+  })
+
+  test("modern requests need clientCapabilities", async () => {
+    const r = await client.request("tools/list", { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } })
+    expect(r.error?.code).toBe(-32602)
+  })
+
+  test("a cancelled request gets no response", async () => {
+    let answered = false
+    void client
+      .request("tools/call", { name: "run_code", arguments: { code: "$wait[1500]done", timeoutMs: 3000 } }, "slow")
+      .then(() => {
+        answered = true
+      })
+    client.send(JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: "slow" } }))
+    await Bun.sleep(2000)
+    expect((await client.request("ping")).result).toBeDefined()
+    expect(answered).toBe(false)
+  })
+
+  test("an oversized line gives one parse error", async () => {
+    const before = client.loose.length
+    client.send(
+      JSON.stringify({ jsonrpc: "2.0", id: "huge", method: "ping", params: { x: "a".repeat(5 * 1024 * 1024) } }),
+    )
+    expect((await client.other()).error?.code).toBe(-32700)
+    expect((await client.request("ping", undefined, "after-huge")).result).toBeDefined()
+    expect(client.loose.length).toBe(before)
+  })
+
   test("tools/list schemas", async () => {
     const tools = (await client.request("tools/list")).result?.tools as {
       name: string
@@ -259,6 +306,7 @@ describe("functions", () => {
     expect((await client.call("search_functions", { query: "x", limit: 0 })).text).toContain("between 1 and 100")
     expect((await client.call("search_functions", { query: 5 })).text).toContain("must be a string")
     expect((await client.call("search_functions", { query: "x", nope: 1 })).text).toContain('unknown argument "nope"')
+    expect((await client.call("search_functions", { query: "x", constructor: [] })).isError).toBe(true)
   })
 
   test("get_function", async () => {
@@ -339,6 +387,13 @@ describe("check_code", () => {
     expect((await client.call("check_code", { code: "$round[1" })).data.diagnostics[0].code).toBe("unclosed-bracket")
     expect((await client.call("check_code", {})).isError).toBe(true)
   })
+
+  test("many errors are capped", async () => {
+    const r = await client.call("check_code", { code: "$sendMesagee ".repeat(3800) })
+    expect(r.data.diagnostics.length).toBe(50)
+    expect(r.data.omitted).toBe(3750)
+    expect((await client.call("check_code", { code: "x".repeat(50_001) })).isError).toBe(true)
+  })
 })
 
 describe("run_code", () => {
@@ -369,6 +424,17 @@ describe("run_code", () => {
     expect(discord.data.diagnostics[0].message).toContain("cannot run here")
   })
 })
+
+test("run_code survives a memory blowup", async () => {
+  const c = new Client(["--root", fixture, "--docs-url", "http://127.0.0.1:9"], "node")
+  const r = await c.request("tools/call", {
+    name: "run_code",
+    arguments: { code: "$arrayCreate[a]$loop[1000;$arrayPush[a;$toUpperCase[$repeat[x;10000000]]]]", timeoutMs: 5000 },
+  })
+  expect((r.result?.structuredContent as any)?.error?.code).toBe("limit")
+  expect((await c.request("ping")).result).toBeDefined()
+  expect(await c.close()).toBe(0)
+}, 20_000)
 
 describe("docs", () => {
   test("read_docs", async () => {

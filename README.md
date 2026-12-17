@@ -110,12 +110,12 @@ Descriptions and docs pages come from docs.defeat.vn, read through its `llms.txt
 
 ## run_code
 
-`run_code` runs in the server's process, so it is locked down:
+`run_code` runs each piece of code in its own worker thread, one run at a time, and locks it down:
 
 - Only the core language (`@bydefeat/defeatscript/core`): no Discord, no extensions.
 - `unsafe` (files) and `admin` (system) functions do not compile.
 - No network: `$http*` and `$ws*` are refused unless the server is started with `--allow-network`, and even then only public addresses are reached.
-- 50,000 steps, 50 levels of local functions, and a time limit of 1 second by default (at most 5). Timers and sockets the code started are cleared when it ends.
+- 50,000 steps, 50 levels of local functions, and a time limit of 1 second by default (at most 5), and 256 MB of memory on Node and Deno. The worker, with every timer and socket the code started, is stopped when the run ends.
 - `$log`, `$chalkLog` and `$logger` are captured and returned, never printed.
 
 ## Options

@@ -38,13 +38,14 @@ export class Docs {
     const text = res.ok ? await readCapped(res) : undefined
     this.forget(path)
     this.cache.set(path, { at: Date.now(), text })
-    this.cached += text?.length ?? 0
+    this.cached += path.length + (text?.length ?? 0)
     while (this.cached > MAX_CACHE) this.forget(this.cache.keys().next().value as string)
     return text
   }
 
   private forget(path: string) {
-    this.cached -= this.cache.get(path)?.text?.length ?? 0
+    const hit = this.cache.get(path)
+    if (hit) this.cached -= path.length + (hit.text?.length ?? 0)
     this.cache.delete(path)
   }
 

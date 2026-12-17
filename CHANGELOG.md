@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.1
+
+- `run_code` runs each piece of code in its own worker thread, one run at a time, with a 256 MB memory limit on Node and Deno. Code that filled memory used to crash the whole server; now it stops with a `limit` error. A function that ignores the time limit is stopped 1 second after it.
+- `notifications/cancelled` is honoured: the cancelled request gets no answer and its `run_code` run is stopped.
+- Batches (JSON arrays of requests, from the `2025-03-26` revision) get one array of answers instead of an error.
+- A `2026-07-28` request whose `_meta` lacks `io.modelcontextprotocol/clientCapabilities` is refused with `-32602`, as the revision requires.
+- A line over 4 MB gives one parse error; the rest of that line used to give a second one.
+- `check_code` and `run_code` return at most 50 diagnostics, with `omitted` counting the rest, and `check_code` takes at most 50,000 characters. Code with thousands of errors used to block the server for over half a minute.
+- Tool arguments named like object built-ins (`constructor`, `toString`) are refused as unknown arguments.
+- The docs cache counts missing pages toward its 16 MB limit, so looking up many missing pages no longer grows it without end.
+
 ## 1.0.0
 
 First stable release. Uses `@bydefeat/defeatscript` 1.2.1 or later.

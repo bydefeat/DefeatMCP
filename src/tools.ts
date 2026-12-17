@@ -1,16 +1,4 @@
-import {
-  check,
-  compile,
-  type FunctionDef,
-  locate,
-  type Module,
-  type Part,
-  parse,
-  Registry,
-  Resources,
-  run,
-  stdlib,
-} from "@bydefeat/defeatscript"
+import { Worker } from "node:worker_threads"
 import {
   bracketsOf,
   type Catalog,
@@ -23,7 +11,6 @@ import {
   eventList,
   firstSentence,
   loadCatalog,
-  messageOf,
   registryFor,
   samePackage,
   searchFunctions,
@@ -31,6 +18,7 @@ import {
   VERSION,
 } from "@/catalog"
 import { Docs, descriptionOf, PAGE_CHARS, ToolError } from "@/docs"
+import { diagnose, type RunData } from "@/run"
 
 export { ToolError }
 
@@ -50,93 +38,51 @@ export interface Tool {
   description: string
   inputSchema: { type: "object"; properties: Record<string, Schema>; required?: string[]; additionalProperties: false }
   annotations: Record<string, unknown>
-  run(args: Args): Promise<unknown>
+  run(args: Args, signal?: AbortSignal): Promise<unknown>
 }
 
 const PUBLIC_DOCS = "https://docs.defeat.vn"
-const NETWORK_MODULES = new Set(["http", "websocket"])
-const LOGS = "defeatMcpLogs"
-const MAX_LOGS = 200
-const MAX_OUTPUT = 20_000
+const MEMORY_MB = 256
+const GRACE = 1000
 
-interface Diagnostic {
-  code: string
-  message: string
-  line: number
-  column: number
-  endLine: number
-  endColumn: number
-  suggestions?: string[]
-}
-
-const diagnosticOf = (source: string, e: unknown): Diagnostic => {
-  const err = e as { reason?: unknown; code?: unknown; span?: { start: number; end: number } }
-  const span = err.span ?? { start: 0, end: 0 }
-  const start = locate(source, span.start)
-  const end = locate(source, span.end)
-  return {
-    code: typeof err.code === "string" ? err.code : "error",
-    message: typeof err.reason === "string" ? err.reason : messageOf(e),
-    line: start.line,
-    column: start.col,
-    endLine: end.line,
-    endColumn: end.col,
-  }
-}
-
-const isDefeatError = (e: unknown) => e instanceof Error && typeof (e as { reason?: unknown }).reason === "string"
-
-function diagnose(source: string, registry: Registry, options: { sandbox?: boolean; allowUnsafe?: boolean }) {
-  let ast: Part[]
-  try {
-    ast = parse(source)
-  } catch (e) {
-    if (!isDefeatError(e)) throw e
-    return { ast: undefined, diagnostics: [diagnosticOf(source, e)] }
-  }
-  const diagnostics = check(ast, registry, source, options).map((e) => {
-    const d = diagnosticOf(source, e)
-    const name = /^Unknown function (\$\w+)/.exec(d.message)?.[1]
-    if (name) d.suggestions = closest(name, registry.names())
-    return d
+function isolated(data: RunData, signal?: AbortSignal) {
+  const started = performance.now()
+  const failed = (code: string, message: string) => ({
+    ok: false,
+    output: null,
+    logs: [],
+    error: { code, message },
+    durationMs: Math.round(performance.now() - started),
   })
-  return { ast, diagnostics }
-}
-
-const walk = (parts: readonly Part[], visit: (name: string, at: number, end: number) => void) => {
-  for (const p of parts)
-    if (p.kind === "call") {
-      visit(p.name, p.span.start, p.span.end)
-      for (const a of p.args ?? []) walk(a, visit)
+  return new Promise<Record<string, unknown>>((resolve) => {
+    if (signal?.aborted) return resolve(failed("limit", "Run cancelled"))
+    const worker = new Worker(new URL("./run.js", import.meta.url), {
+      workerData: data,
+      resourceLimits: { maxOldGenerationSizeMb: MEMORY_MB },
+    })
+    const done = (result: Record<string, unknown>) => {
+      clearTimeout(timer)
+      signal?.removeEventListener("abort", cancel)
+      resolve(result)
+      void worker.terminate()
     }
+    const cancel = () => done(failed("limit", "Run cancelled"))
+    const timer = setTimeout(
+      () => done(failed("limit", `Run aborted: over its time limit of ${data.timeout} ms`)),
+      data.timeout + GRACE,
+    )
+    signal?.addEventListener("abort", cancel, { once: true })
+    worker.once("message", done)
+    worker.once("error", (e: Error & { code?: string }) =>
+      done(
+        e.code === "ERR_WORKER_OUT_OF_MEMORY"
+          ? failed("limit", `Run aborted: over its memory limit of ${MEMORY_MB} MB`)
+          : failed("error", e.message),
+      ),
+    )
+    worker.once("exit", () => done(failed("error", "The run stopped without a result")))
+  })
 }
-
-const pushLog = (ctx: { data: Record<string, unknown> }, line: string) => {
-  const logs = ctx.data[LOGS] as string[] | undefined
-  if (!logs) return
-  if (logs.length < MAX_LOGS) logs.push(line.slice(0, 4000))
-  else if (logs.length === MAX_LOGS) logs.push("[more log lines were dropped]")
-}
-
-const captured = (m: Module): Module => ({
-  name: m.name,
-  functions: m.functions.map(
-    (def): FunctionDef => ({
-      ...def,
-      run: (ctx, ...args) => {
-        const text =
-          def.name === "$chalkLog"
-            ? String(args[0])
-            : def.name === "$logger"
-              ? `[${String(args[0]).toUpperCase()}] ${String(args[1])}`
-              : (args[0] as unknown[]).join(" ")
-        pushLog(ctx, text)
-      },
-    }),
-  ),
-})
-
-const runRegistry = new Registry(...stdlib.map((m) => (m.name === "logging" ? captured(m) : m)))
 
 const str = (description: string, extra: Schema = {}): Schema => ({ type: "string", description, ...extra })
 const int = (description: string, minimum: number, maximum: number): Schema => ({
@@ -155,7 +101,7 @@ export function validate(tool: Tool, args: unknown): Args {
   const { properties, required = [] } = tool.inputSchema
   for (const key of required) if (out[key] === undefined) throw new ToolError(`"${key}" is required`)
   for (const [key, value] of Object.entries(out)) {
-    const schema = properties[key]
+    const schema = Object.hasOwn(properties, key) ? properties[key] : undefined
     if (!schema) throw new ToolError(`unknown argument "${key}"`)
     if (value === undefined) continue
     const type = schema.type
@@ -413,7 +359,7 @@ export function createTools(options: Options): Tool[] {
       inputSchema: {
         type: "object",
         properties: {
-          code: str("The DefeatScript source to check.", { maxLength: 200_000 }),
+          code: str("The DefeatScript source to check.", { maxLength: 50_000 }),
           extensions: {
             type: "array",
             items: { type: "string" },
@@ -434,13 +380,14 @@ export function createTools(options: Options): Tool[] {
           (w) => !c.extensions.some((e) => samePackage(w, e.package) || w === e.specifier),
         )
         const registry = registryFor(c, wanted)
-        const { diagnostics } = diagnose(code as string, registry, {
+        const { diagnostics, omitted } = diagnose(code as string, registry, {
           sandbox: sandbox === true,
           allowUnsafe: allowUnsafe === true,
         })
         return {
           ok: diagnostics.length === 0,
           diagnostics,
+          ...(omitted ? { omitted } : {}),
           extensions: c.extensions
             .filter((e) => !wanted || wanted.some((w) => samePackage(w, e.package) || w === e.specifier))
             .map((e) => e.package),
@@ -457,7 +404,7 @@ export function createTools(options: Options): Tool[] {
     {
       name: "run_code",
       title: "Run DefeatScript code",
-      description: `Runs core DefeatScript code (no Discord: strings, math, arrays, JSON, time, conditions, loops, variables) in a strict sandbox and returns its output, the lines printed with $log, and any error. Limits: ${options.allowNetwork ? "network functions allowed (public addresses only)" : "no network ($http*/$ws* are refused)"}, no unsafe or admin functions, 50,000 steps, a time limit (default 1000 ms, at most 5000 ms). Use it to test logic, conditions and formatting; Discord and extension functions cannot run here, check them with check_code instead.`,
+      description: `Runs core DefeatScript code (no Discord: strings, math, arrays, JSON, time, conditions, loops, variables) in a strict sandbox and returns its output, the lines printed with $log, and any error. Limits: ${options.allowNetwork ? "network functions allowed (public addresses only)" : "no network ($http*/$ws* are refused)"}, no unsafe or admin functions, 50,000 steps, 256 MB of memory, a time limit (default 1000 ms, at most 5000 ms). Use it to test logic, conditions and formatting; Discord and extension functions cannot run here, check them with check_code instead.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -468,7 +415,7 @@ export function createTools(options: Options): Tool[] {
         additionalProperties: false,
       },
       annotations: { readOnlyHint: true, idempotentHint: false, openWorldHint: options.allowNetwork },
-      run: async ({ code, timeoutMs }) => runCode(code as string, (timeoutMs as number) ?? 1000),
+      run: ({ code, timeoutMs }, signal) => runCode(code as string, (timeoutMs as number) ?? 1000, signal),
     },
     {
       name: "search_docs",
@@ -521,19 +468,13 @@ export function createTools(options: Options): Tool[] {
     },
   ]
 
-  async function runCode(code: string, timeout: number) {
-    const { ast, diagnostics } = diagnose(code, runRegistry, { sandbox: true, allowUnsafe: false })
-    if (ast && !options.allowNetwork)
-      walk(ast, (name, start, end) => {
-        const module = runRegistry.moduleOf(name)
-        if (module && NETWORK_MODULES.has(module))
-          diagnostics.push({
-            ...diagnosticOf(code, { span: { start, end } }),
-            code: "network",
-            message: `${name} needs the network, which run_code refuses (start the server with --allow-network to allow it)`,
-          })
-      })
-    if (diagnostics.length) {
+  let queue: Promise<unknown> = Promise.resolve()
+  async function runCode(code: string, timeout: number, signal?: AbortSignal) {
+    const next = queue.then(() => isolated({ code, timeout, allowNetwork: options.allowNetwork }, signal))
+    queue = next
+    const result = await next
+    const diagnostics = result.diagnostics as { message: string }[] | undefined
+    if (diagnostics?.length) {
       const c = await catalog()
       for (const d of diagnostics) {
         const name = /^Unknown function (\$\w+)/.exec(d.message)?.[1]
@@ -541,57 +482,8 @@ export function createTools(options: Options): Tool[] {
         if (other)
           d.message = `${other.def.name} is a ${other.package === CORE ? "Discord" : other.package} function and cannot run here (run_code only runs core functions; use check_code)`
       }
-      return { ok: false, output: null, logs: [], diagnostics }
     }
-    const program = compile(code, runRegistry, { sandbox: true })
-    const logs: string[] = []
-    const controller = new AbortController()
-    const resources = new Resources()
-    const started = performance.now()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      const output = await Promise.race([
-        Promise.resolve().then(() =>
-          run(program, {
-            maxSteps: 50_000,
-            maxDepth: 50,
-            timeout,
-            signal: controller.signal,
-            resources,
-            data: { [LOGS]: logs },
-            onError: (e) => pushLog({ data: { [LOGS]: logs } }, `[background error] ${messageOf(e)}`),
-          }),
-        ),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () =>
-              reject(Object.assign(new Error(`Run aborted: over its time limit of ${timeout} ms`), { code: "limit" })),
-            timeout + 250,
-          )
-        }),
-      ])
-      const text = output === null ? null : output.length > MAX_OUTPUT ? `${output.slice(0, MAX_OUTPUT)}…` : output
-      return {
-        ok: true,
-        output: text,
-        ...(output === null ? { stopped: true } : {}),
-        logs,
-        durationMs: Math.round(performance.now() - started),
-      }
-    } catch (e) {
-      const d = diagnosticOf(code, e)
-      return {
-        ok: false,
-        output: null,
-        logs,
-        error: isDefeatError(e) ? d : { code: d.code, message: d.message },
-        durationMs: Math.round(performance.now() - started),
-      }
-    } finally {
-      clearTimeout(timer)
-      controller.abort()
-      resources.clearAll()
-    }
+    return result
   }
 
   return tools
