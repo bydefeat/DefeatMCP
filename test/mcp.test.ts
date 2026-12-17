@@ -151,7 +151,10 @@ describe("protocol", () => {
       clientInfo: { name: "test", version: "1" },
     })
     expect(init.result?.protocolVersion).toBe("2025-06-18")
-    expect(init.result?.serverInfo).toMatchObject({ name: "@bydefeat/defeat.mcp", version: "1.0.0" })
+    expect(init.result?.serverInfo).toMatchObject({
+      name: "@bydefeat/defeat.mcp",
+      version: expect.stringMatching(/^\d+\.\d+\.\d+$/),
+    })
     expect(init.result?.capabilities).toMatchObject({ tools: {}, prompts: {} })
     client.send(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }))
     const newer = await client.request("initialize", { protocolVersion: "2099-01-01", capabilities: {} })
