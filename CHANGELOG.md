@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
 - DefeatGiveaways (`@bydefeat/defeat.giveaways`) and DefeatTopgg (`@bydefeat/defeat.topgg`) are official extensions: loaded when installed, listed by `list_packages`, searchable with `package`. `simulate` loads only the extensions the simulator knows (DefeatDB, DefeatCanvas, DefeatMusic, DefeatLinked, DefeatMinecraft).
 
