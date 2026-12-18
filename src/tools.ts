@@ -13,6 +13,8 @@ import {
   eventList,
   firstSentence,
   loadCatalog,
+  OFFICIAL,
+  older,
   registryFor,
   samePackage,
   searchFunctions,
@@ -21,7 +23,8 @@ import {
   versionWarning,
 } from "@/catalog"
 import { Docs, type FunctionDoc, PAGE_CHARS, ToolError } from "@/docs"
-import { diagnose, type RunData } from "@/run"
+import { diagnose, networkCalls, type RunData } from "@/run"
+import { type Command, OWN_ROOT, SIM, Simulator, type Step, simWorker } from "@/simulate"
 
 export { ToolError }
 
@@ -29,6 +32,7 @@ export interface Options {
   root: string
   extensions: string[]
   allowNetwork: boolean
+  allowUnsafe?: boolean
   docsUrl: string
 }
 
@@ -96,6 +100,37 @@ const int = (description: string, minimum: number, maximum: number): Schema => (
 })
 const bool = (description: string): Schema => ({ type: "boolean", description })
 
+const isPlain = (v: unknown): v is Args => typeof v === "object" && v !== null && !Array.isArray(v)
+
+const ACTIONS = ["say", "click", "pick", "submit", "slash", "event"]
+const SIM_VERSION = "1.5.2"
+
+function stepOf(raw: Args, i: number): Step {
+  const fail = (why: string) => new ToolError(`steps[${i}]: ${why}`)
+  const keys = ACTIONS.filter((k) => raw[k] !== undefined)
+  const action = keys[0]
+  if (keys.length !== 1 || !action) throw fail(`needs exactly one of ${ACTIONS.join(", ")}`)
+  for (const k of Object.keys(raw))
+    if (!["user", "values", "data", ...ACTIONS].includes(k)) throw fail(`unknown key "${k}"`)
+  const target = raw[action]
+  if (typeof target !== "string" || !target) throw fail(`"${action}" must be a non-empty string`)
+  const user = raw.user
+  if (user !== undefined && typeof user !== "string") throw fail('"user" must be a string')
+  const { values, data } = raw
+  if (action === "pick" && !(Array.isArray(values) && values.every((v) => typeof v === "string")))
+    throw fail('pick needs "values", an array of strings')
+  if (action === "submit" && !(isPlain(values) && Object.values(values).every((v) => typeof v === "string")))
+    throw fail('submit needs "values", an object of field customId to text')
+  if (data !== undefined && (action !== "event" || !isPlain(data))) throw fail('"data" is an object, for event only')
+  const label = `${user ? `${user}: ` : ""}${action} ${target}`
+  if (action === "say") return { label, method: "say", params: { text: target, user } }
+  if (action === "click") return { label, method: "click", params: { target, user } }
+  if (action === "pick") return { label, method: "pick", params: { customId: target, values, user } }
+  if (action === "submit") return { label, method: "submit", params: { customId: target, values, user } }
+  if (action === "slash") return { label, method: "slash", params: { input: target, user } }
+  return { label, method: "event", params: { name: target, data } }
+}
+
 export function validate(tool: Tool, args: unknown): Args {
   if (args === undefined) args = {}
   if (typeof args !== "object" || args === null || Array.isArray(args))
@@ -115,8 +150,13 @@ export function validate(tool: Tool, args: unknown): Args {
           ? typeof value === "boolean"
           : type === "integer"
             ? Number.isInteger(value)
-            : Array.isArray(value) && value.every((v) => typeof v === "string")
-    if (!ok) throw new ToolError(`"${key}" must be ${type === "array" ? "an array of strings" : `a ${type}`}`)
+            : type === "array" && (schema.items as Schema).type === "object"
+              ? Array.isArray(value) && value.every(isPlain)
+              : Array.isArray(value) && value.every((v) => typeof v === "string")
+    if (!ok)
+      throw new ToolError(
+        `"${key}" must be ${type === "array" ? `an array of ${(schema.items as Schema).type}s` : `a ${type}`}`,
+      )
     if (type === "integer") {
       const n = value as number
       if (n < (schema.minimum as number) || n > (schema.maximum as number))
@@ -443,6 +483,46 @@ export function createTools(options: Options): Tool[] {
       run: ({ code, timeoutMs }, signal) => runCode(code as string, (timeoutMs as number) ?? 1000, signal),
     },
     {
+      name: "simulate",
+      title: "Simulate a DefeatScript bot",
+      description: `Runs DefeatScript Discord code on a simulated Discord (@bydefeat/defeat.sim: a fixed guild with users alice, bob, charlie, dana, channels, roles; no real Discord) and returns, for each step, the bot's new replies (content, embeds, components, files, flags), the $log lines and the errors with line and column, plus the simulated world (user, role and channel ids) to use in later steps. \`code\` is one command; with no \`type\` it is a prefix command named \`name\` (default test) run by "!name". Steps act in order on one fresh session: { "say": "!test hi" }, { "click": "customId" }, { "pick": "customId", "values": ["a"] }, { "submit": "modalCustomId", "values": { "field": "text" } }, { "slash": "/name option:value" }, { "event": "guildMemberAdd", "data": {} }; each may name a "user" (name or id). Add \`commands\` for the other commands the flow needs, e.g. the interactionCreate command named after a button's customId. The code is checked first and diagnostics come back instead of running it. Limits: ${options.allowUnsafe ? "unsafe and admin functions allowed" : "no unsafe or admin functions"}, ${options.allowNetwork ? "network allowed except Discord" : "no network ($http*/$ws* are refused)"}, 10 s per call.`,
+      inputSchema: {
+        type: "object",
+        properties: {
+          code: str("The DefeatScript code of the command to simulate.", { maxLength: 50_000 }),
+          type: str(
+            "The command's event type, e.g. interactionCreate or guildMemberAdd, or slash for a slash command named name. Default: a prefix command.",
+            {
+              maxLength: 100,
+            },
+          ),
+          name: str("The command's name (for a prefix command, the word after !; default test).", { maxLength: 100 }),
+          commands: {
+            type: "array",
+            items: { type: "object" },
+            description:
+              'Other commands loaded next to it, each { "code": "...", "type"?: "...", "name"?: "..." }, e.g. { "type": "interactionCreate", "name": "yes", "code": "$interactionReply[ok]" } to answer a button with customId yes.',
+          },
+          steps: {
+            type: "array",
+            items: { type: "object" },
+            description:
+              'Actions in order, each with one of say, click, pick, submit, slash or event, and an optional user. Default: one { "say": "!<name>" } for a prefix command, { "slash": "/<name>" } for type slash, { "event": "<type>" } otherwise.',
+          },
+          extensions: {
+            type: "array",
+            items: { type: "string" },
+            description:
+              'Extensions to load, e.g. ["defeat.db"]. Default: every official extension installed in the project.',
+          },
+        },
+        required: ["code"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true, idempotentHint: false, openWorldHint: options.allowNetwork },
+      run: (args, signal) => simulate(args, signal),
+    },
+    {
       name: "search_docs",
       title: "Search the DefeatScript docs",
       description:
@@ -493,6 +573,80 @@ export function createTools(options: Options): Tool[] {
       },
     },
   ]
+
+  let simulator: Simulator | undefined
+  async function simulate(args: Args, signal?: AbortSignal) {
+    const worker = simWorker(options.root)
+    if (!worker)
+      throw new ToolError(
+        `simulate needs ${SIM}, which is not installed. Install it in the project with npm i -D ${SIM} (or next to DefeatMCP), then call simulate again.`,
+      )
+    const c = await catalog()
+    const own = !c.project || older(c.project, SIM_VERSION)
+    const wanted = args.extensions as string[] | undefined
+    const usable = own ? [] : c.extensions.filter((e) => OFFICIAL.includes(e.package))
+    const extensions = usable.filter(
+      (e) => !wanted || wanted.some((w) => samePackage(w, e.package) || w === e.specifier),
+    )
+    const warnings = [
+      ...(own && (wanted?.length || c.extensions.length)
+        ? [
+            `Extensions are not loaded: the project ${c.project ? `has DefeatScript ${c.project}, the simulator needs ${SIM_VERSION} or later` : `at ${options.root} has no DefeatScript`}, so it runs on DefeatMCP's own DefeatScript ${VERSION}.`,
+          ]
+        : []),
+      ...(wanted ?? [])
+        .filter((w) => !extensions.some((e) => samePackage(w, e.package) || w === e.specifier))
+        .map((w) => `${w} is not loaded: only the official extensions installed in the project can be simulated.`),
+    ]
+    const extra = ((args.commands as Args[] | undefined) ?? []).map((raw, i): Command => {
+      const fail = (why: string) => new ToolError(`commands[${i}]: ${why}`)
+      for (const k of Object.keys(raw)) if (!["code", "type", "name"].includes(k)) throw fail(`unknown key "${k}"`)
+      if (typeof raw.code !== "string") throw fail('"code" must be a string')
+      for (const k of ["type", "name"] as const)
+        if (raw[k] !== undefined && typeof raw[k] !== "string") throw fail(`"${k}" must be a string`)
+      return {
+        code: raw.code,
+        ...(raw.type ? { type: raw.type as string } : {}),
+        ...(raw.name ? { name: raw.name as string } : {}),
+      }
+    })
+    const type = args.type as string | undefined
+    const name = (args.name as string | undefined) ?? (!type || type === "slash" ? "test" : undefined)
+    const commands: Command[] = [
+      { code: args.code as string, ...(type ? { type } : {}), ...(name ? { name } : {}) },
+      ...extra,
+    ]
+    const steps = (
+      (args.steps as Args[] | undefined) ?? [
+        type === "slash" ? { slash: `/${name}` } : type ? { event: type } : { say: `!${name}` },
+      ]
+    ).map(stepOf)
+    if (!steps.length) throw new ToolError('"steps" needs at least one action')
+    const registry = registryFor(
+      c,
+      extensions.map((e) => e.package),
+    )
+    const diagnostics = commands.flatMap((command) =>
+      diagnose(
+        command.code,
+        registry,
+        { sandbox: !options.allowUnsafe, allowUnsafe: options.allowUnsafe === true },
+        options.allowNetwork ? undefined : networkCalls,
+      ).diagnostics.map((d) => ({ command: command.name ?? command.type, ...d })),
+    )
+    if (diagnostics.length)
+      return { ok: false, diagnostics: diagnostics.slice(0, 50), ...(warnings.length ? { warnings } : {}) }
+    simulator ??= new Simulator(worker, options.allowNetwork)
+    const result = await simulator.simulate(
+      own ? OWN_ROOT : options.root,
+      commands,
+      extensions.map((e) => e.package),
+      steps,
+      signal,
+    )
+    const all = [...warnings, ...((result.warnings as string[] | undefined) ?? [])]
+    return { ...result, ...(all.length ? { warnings: all } : {}) }
+  }
 
   let queue: Promise<unknown> = Promise.resolve()
   async function runCode(code: string, timeout: number, signal?: AbortSignal) {

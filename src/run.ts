@@ -74,14 +74,14 @@ export function diagnose(
   return errors.length > MAX_DIAGNOSTICS ? { diagnostics, omitted: errors.length - MAX_DIAGNOSTICS } : { diagnostics }
 }
 
-const networkCalls = (parts: readonly Part[], out: unknown[] = []): unknown[] => {
+export const networkCalls = (parts: readonly Part[], out: unknown[] = []): unknown[] => {
   for (const p of parts)
     if (p.kind === "call") {
       if (NETWORK_MODULES.has(runRegistry.moduleOf(p.name) ?? ""))
         out.push({
           span: p.span,
           code: "network",
-          reason: `${p.name} needs the network, which run_code refuses (start the server with --allow-network to allow it)`,
+          reason: `${p.name} needs the network, which is refused here (start the server with --allow-network to allow it)`,
         })
       for (const a of p.args ?? []) networkCalls(a, out)
     }

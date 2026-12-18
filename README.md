@@ -26,7 +26,8 @@ Lets AI assistants (Claude Code, Claude Desktop, Cursor, VS Code, ...) write Def
 - Read the guides of [docs.defeat.vn](https://docs.defeat.vn).
 - Check code with the real DefeatScript checker: unknown functions with did-you-mean, argument counts and types, enum values, tiers.
 - Run core code (no Discord) in a strict sandbox to try logic and formatting.
-- No dependencies besides DefeatScript. Works on Node 22.13+, Bun and Deno 2.
+- Simulate Discord commands on a fake server (messages, buttons, menus, modals, slash commands, events) and see what the bot replies.
+- No dependencies besides DefeatScript, and the optional `@bydefeat/defeat.sim` for `simulate`. Works on Node 22.13+, Bun and Deno 2.
 
 ## Install
 
@@ -101,6 +102,7 @@ With Bun: `bunx @bydefeat/defeat.mcp`. With Deno: `deno run -A npm:@bydefeat/def
 | `list_packages` | The DefeatScript version and which extensions were found in the project. |
 | `check_code` | Compiles code without running it and returns every diagnostic: code, message, line and column, suggestions. Options: `extensions`, `sandbox`, `allowUnsafe`. |
 | `run_code` | Runs core DefeatScript and returns the output, the `$log` lines and the error, if any. |
+| `simulate` | Runs a Discord command on a simulated Discord and returns, per step (`say`, `click`, `pick`, `submit`, `slash`, `event`), the bot's replies, the `$log` lines and the errors, plus the simulated users, roles and channels. |
 | `search_docs` | Searches the guides of docs.defeat.vn. |
 | `read_docs` | Reads a docs page as Markdown, by path (`defeatscript/guide/syntax`) or URL. |
 
@@ -118,13 +120,24 @@ Descriptions, argument names and docs pages come from docs.defeat.vn, read throu
 - 50,000 steps, 50 levels of local functions, and a time limit of 1 second by default (at most 5), and 256 MB of memory on Node and Deno. The worker, with every timer and socket the code started, is stopped when the run ends.
 - `$log`, `$chalkLog` and `$logger` are captured and returned, never printed.
 
+## simulate
+
+`simulate` runs the code on [`@bydefeat/defeat.sim`](https://www.npmjs.com/package/@bydefeat/defeat.sim), the simulated Discord of DefeatStudio: a fixed guild with the users alice (the author), bob, charlie and dana, channels and roles, and fake REST, gateway, voice, Lavalink and Minecraft. It is an optional dependency: when it is missing, `simulate` says to install it (`npm i -D @bydefeat/defeat.sim`) and every other tool works.
+
+- The code (and the extra `commands`) is checked first; diagnostics come back instead of running it.
+- `unsafe` and `admin` functions do not compile unless the server is started with `--allow-unsafe`. `$http*` and `$ws*` are refused unless it is started with `--allow-network`.
+- The simulator runs in one child process, kept warm between calls, one call at a time, with 256 MB of memory and 10 seconds per call; it is restarted after a crash or a timeout and stopped with the server. Requests to discord.com never leave it, and without `--allow-network` nothing but localhost does.
+- Each call starts a fresh session: the world and the variables are reset.
+- The project's DefeatScript and official extensions are used when it has DefeatScript 1.5.2 or later; otherwise DefeatMCP's own DefeatScript, without extensions.
+
 ## Options
 
 | Option | Meaning |
 | --- | --- |
 | `--root <dir>` | The project whose `node_modules` holds the extensions. Default: the current directory. |
 | `--extension <spec>` | Also load this extension, by package name or path. Repeatable. It needs a `definitions()` export, like the official ones. |
-| `--allow-network` | Let `run_code` use the network. |
+| `--allow-network` | Let `run_code` and `simulate` use the network. |
+| `--allow-unsafe` | Let `simulate` use unsafe and admin functions. |
 | `--docs-url <url>` | Read the docs from another address. |
 
 ## Protocol

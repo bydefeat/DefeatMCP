@@ -17,7 +17,7 @@ const TTL = 5 * 60 * 1000
 const serverInfo = { name: pkg.name, title: "DefeatMCP", version: pkg.version }
 const capabilities = { tools: { listChanged: false }, prompts: { listChanged: false } }
 const instructions =
-  'DefeatScript is a $function language for Discord bots. Before writing DefeatScript, find functions with search_functions and get_function, and guides with search_docs and read_docs. Check every piece of code you write with check_code and fix it until ok is true. Use run_code to try core logic (no Discord). read_docs("defeatscript/functions") lists every function with its usage, by module.'
+  'DefeatScript is a $function language for Discord bots. Before writing DefeatScript, find functions with search_functions and get_function, and guides with search_docs and read_docs. Check every piece of code you write with check_code and fix it until ok is true. Use run_code to try core logic (no Discord), and simulate to run Discord commands on a simulated server and see what the bot replies, button clicks and errors. read_docs("defeatscript/functions") lists every function with its usage, by module.'
 
 const prompts = [
   {
@@ -36,7 +36,8 @@ Work like this:
 2. If the task touches a concept you are unsure of (commands, events, slash commands, components, variables, sandbox…), search_docs and read_docs the matching guide.
 3. Check the code with check_code and fix every diagnostic until ok is true.
 4. If part of it is plain logic (strings, math, conditions, loops), try it with run_code.
-5. Give the final code with a short explanation of how to use it.`
+5. Run Discord commands with simulate (say, click, pick, submit, slash, event steps) and check the replies.
+6. Give the final code with a short explanation of how to use it.`
 
 type Id = string | number | null
 type Message = Record<string, unknown>

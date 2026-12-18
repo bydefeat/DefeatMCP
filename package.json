@@ -26,12 +26,15 @@
     "smoke": "node test/smoke.mjs"
   },
   "dependencies": {
-    "@bydefeat/defeatscript": "^1.2.1"
+    "@bydefeat/defeatscript": "^1.5.2"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
     "@bydefeat/defeatscript": "file:../DefeatScript",
     "@types/bun": "^1.4.5",
     "typescript": "^7.0.2"
+  },
+  "optionalDependencies": {
+    "@bydefeat/defeat.sim": "^1.1.1"
   }
 }

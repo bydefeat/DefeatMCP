@@ -159,7 +159,7 @@ export async function loadCatalog(root: string, extra: string[] = []): Promise<C
 }
 
 const parts = (v: string) => v.split(/[.-]/).slice(0, 3).map(Number)
-const older = (a: string, b: string) => {
+export const older = (a: string, b: string) => {
   const [x, y] = [parts(a), parts(b)]
   for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0)
   return false

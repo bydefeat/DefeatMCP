@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `simulate` runs Discord code on a simulated Discord (`@bydefeat/defeat.sim`) and returns, for each step (`say`, `click`, `pick`, `submit`, `slash`, `event`), the bot's new replies, the `$log` lines and the errors with line and column, plus the simulated users, roles and channels. Extra `commands` answer buttons and menus; `type: "slash"` makes a slash command. The code is checked first. The simulator runs in one warm child process, one call at a time, with 256 MB and 10 seconds per call, and never reaches Discord.
+- `@bydefeat/defeat.sim` is an optional dependency. Without it, `simulate` explains how to install it.
+- `--allow-unsafe` lets `simulate` use unsafe and admin functions; `--allow-network` also applies to it.
+- Needs `@bydefeat/defeatscript` 1.5.2 or later (was 1.2.1), the version the simulator needs.
+
 ## 1.2.0
 
 - `list_packages` shows the DefeatScript version installed in the project (`projectDefeatscript`). When it differs from the one DefeatMCP checks with, `list_packages` and `check_code` add a warning: an older project fails on functions that pass here, a newer one has functions DefeatMCP does not know yet.

@@ -8,7 +8,8 @@ const USAGE = `Usage: defeat-mcp [options]
 
   --root <dir>         Project whose node_modules holds the extensions (default: the current directory)
   --extension <spec>   Also load this extension (package name or path), repeatable
-  --allow-network      Let run_code use $http* and $ws* functions (public addresses only)
+  --allow-network      Let run_code and simulate use $http* and $ws* functions (public addresses only)
+  --allow-unsafe       Let simulate use unsafe and admin functions (files, host info)
   --docs-url <url>     Where to read the docs from (default: https://docs.defeat.vn)
   --version            Print the version`
 
@@ -17,6 +18,7 @@ const options = {
   root: process.cwd(),
   extensions: [] as string[],
   allowNetwork: false,
+  allowUnsafe: false,
   docsUrl: "https://docs.defeat.vn",
 }
 for (let i = 0; i < argv.length; i++) {
@@ -32,6 +34,7 @@ for (let i = 0; i < argv.length; i++) {
   if (a === "--root") options.root = resolve(value())
   else if (a === "--extension") options.extensions.push(value())
   else if (a === "--allow-network") options.allowNetwork = true
+  else if (a === "--allow-unsafe") options.allowUnsafe = true
   else if (a === "--docs-url") options.docsUrl = value()
   else if (a === "--version" || a === "-v") {
     console.log(pkg.version)

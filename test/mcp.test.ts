@@ -289,6 +289,7 @@ describe("protocol", () => {
       "list_packages",
       "check_code",
       "run_code",
+      "simulate",
       "search_docs",
       "read_docs",
     ])
@@ -470,6 +471,39 @@ describe("run_code", () => {
     expect(net.data.diagnostics.map((d: { code: string }) => d.code)).toEqual(["network"])
     const discord = await client.call("run_code", { code: "$sendMessage[hi]" })
     expect(discord.data.diagnostics[0].message).toContain("cannot run here")
+  })
+})
+
+describe("simulate", () => {
+  test("say and click on the simulated Discord", async () => {
+    const r = await client.call("simulate", {
+      code: "$log[by $authorID]Hello $username! $addActionRow $addButton[yes;Yes;success]",
+      commands: [
+        { type: "interactionCreate", name: "yes", code: "$interactionReply[$username clicked]\n$sendMessage[1;x]" },
+      ],
+      steps: [{ say: "!test" }, { click: "yes", user: "bob" }],
+    })
+    expect(r.isError).toBeUndefined()
+    const [say, click] = r.data.steps
+    expect(say.replies[0].content).toBe("Hello alice!")
+    expect(say.replies[0].components[0].components[0].custom_id).toBe("yes")
+    expect(say.logs).toEqual([`by ${r.data.world.author.id}`])
+    expect(click.action).toBe("bob: click yes")
+    expect(click.replies).toEqual([{ content: "bob clicked" }])
+    expect(click.errors[0]).toMatchObject({ command: "yes", function: "$sendMessage", line: 2, column: 1 })
+    expect(r.data.ok).toBe(false)
+    expect(r.data.world.channels.some((c: { name: string }) => c.name === "general")).toBe(true)
+  }, 30_000)
+
+  test("checks before running", async () => {
+    const bad = await client.call("simulate", {
+      code: "$sendMesage[hi] $readFile[a] $httpRequest[https://example.com;GET]",
+    })
+    expect(bad.data.ok).toBe(false)
+    expect(bad.data.diagnostics.map((d: { code: string }) => d.code)).toEqual(["unknown-function", "unsafe", "network"])
+    expect((await client.call("simulate", { code: "x", steps: [{ say: "a", click: "b" }] })).isError).toBe(true)
+    expect((await client.call("simulate", { code: "x", steps: ["say"] })).isError).toBe(true)
+    expect((await client.call("simulate", { code: "x", steps: [{ pick: "menu" }] })).text).toContain("values")
   })
 })
 
