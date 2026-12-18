@@ -186,10 +186,28 @@ const kindText = (a: NonNullable<FunctionDef["args"]>[number], short: boolean) =
   return values.join("|")
 }
 
-export function signature(def: FunctionDef, short = true): string {
+export const argNames = (def: FunctionDef, usage?: string): string[] | undefined => {
+  const inner = usage ? /\[(.*)\]$/.exec(usage.trim())?.[1] : undefined
+  const names = inner?.split(";").map((n) =>
+    n
+      .trim()
+      .replace(/^\.\.\./, "")
+      .replace(/\?$/, ""),
+  )
+  return names?.length === (def.args ?? []).length && names.every((n) => /^[A-Za-z_][\w]*$/.test(n)) ? names : undefined
+}
+
+export function signature(def: FunctionDef, short = true, names?: string[]): string {
   const args = def.args ?? []
   if (!args.length) return def.ignoreArgs ? `${def.name}[...]` : def.name
-  const list = args.map((a) => `${a.isRest ? "..." : ""}${kindText(a, short)}${a.isOptional ? "?" : ""}`).join("; ")
+  const list = args
+    .map((a, i) => {
+      const kind = kindText(a, short)
+      const opt = a.isOptional ? "?" : ""
+      const rest = a.isRest ? "..." : ""
+      return names?.[i] ? `${rest}${names[i]}${opt}: ${kind}` : `${rest}${kind}${opt}`
+    })
+    .join("; ")
   return `${def.name}[${list}]`
 }
 
@@ -234,7 +252,13 @@ export function closest(word: string, candidates: Iterable<string>, limit = 3): 
 
 const words = (text: string) => text.toLowerCase().match(/[a-z0-9]+/g) ?? []
 
-export function searchFunctions(catalog: Catalog, query: string, pkg?: string, limit = 20): Entry[] {
+export function searchFunctions(
+  catalog: Catalog,
+  query: string,
+  pkg?: string,
+  limit = 20,
+  summaries?: Map<string, { summary: string }>,
+): Entry[] {
   const q = query.trim().toLowerCase().replace(/^\$/, "")
   const tokens = words(query)
   const scored: [Entry, number][] = []
@@ -245,7 +269,7 @@ export function searchFunctions(catalog: Catalog, query: string, pkg?: string, l
       .slice(1)
       .split(/(?<=[a-z0-9])(?=[A-Z])|_/)
       .map((w) => w.toLowerCase())
-    const text = ` ${words(entry.def.description ?? "").join(" ")} `
+    const text = ` ${words(entry.def.description ?? summaries?.get(entry.def.name.toLowerCase())?.summary ?? "").join(" ")} `
     let score = 0
     if (!q) score = 1
     else if (name === q) score = 100

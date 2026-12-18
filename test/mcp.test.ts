@@ -98,6 +98,19 @@ const PAGES: Record<string, string> = {
   ].join("\n"),
   "/llms.mdx/defeatscript/guide/syntax.md": "# Syntax (/defeatscript/guide/syntax)\n\nText and $calls[with;args].",
   "/llms.mdx/defeatscript/guide/long.md": `# Long\n\n${"x".repeat(50_000)}END`,
+  "/llms.mdx/defeatscript/functions.md": [
+    "# DefeatScript Functions (/defeatscript/functions)",
+    "",
+    "## Math",
+    "",
+    "- [$round](/llms.mdx/defeatscript/functions/round.md): `$round[number;decimals?]` Rounds a number to the given number of decimal places. More text.",
+  ].join("\n"),
+  "/llms.mdx/defeat-db/functions.md": [
+    "# DefeatDB Functions (/defeat-db/functions)",
+    "",
+    "- [$dbMode](/llms.mdx/defeat-db/functions/dbmode.md): `$dbMode[order]` Picks the leaderboard sorting direction.",
+    "- [$dbGet](/llms.mdx/defeat-db/functions/dbget.md): `$dbGet[a;b;c;d;e;f]` Wrong usage.",
+  ].join("\n"),
   "/llms.mdx/defeatscript/functions/round.md":
     "# $round (/defeatscript/functions/round)\n\nRounds a number to the given number of decimal places. More text.\n\n## Usage\n\n```defeatscript\n$round[number;decimals?]\n```",
 }
@@ -293,7 +306,7 @@ describe("functions", () => {
     expect(r.isError).toBeUndefined()
     expect(r.data.results[0]).toMatchObject({
       name: "$round",
-      signature: "$round[number; number?]",
+      signature: "$round[number: number; decimals?: number]",
       description: "Rounds a number to the given number of decimal places.",
       package: "@bydefeat/defeatscript",
     })
@@ -302,6 +315,12 @@ describe("functions", () => {
     const db = await client.call("search_functions", { query: "db", package: "defeat.db" })
     expect(db.data.results.map((x: { name: string }) => x.name).sort()).toEqual(["$dbGet", "$dbMode"])
     expect(db.data.results.find((x: { name: string }) => x.name === "$dbGet").description).toBe("Reads a key.")
+    expect(db.data.results.find((x: { name: string }) => x.name === "$dbGet").signature).toBe("$dbGet[string]")
+    const sorting = await client.call("search_functions", { query: "leaderboard sorting" })
+    expect(sorting.data.results[0]).toMatchObject({
+      name: "$dbMode",
+      description: "Picks the leaderboard sorting direction.",
+    })
   })
 
   test("search_functions bad input", async () => {
@@ -320,7 +339,8 @@ describe("functions", () => {
       brackets: "required",
       docsUrl: "https://docs.defeat.vn/defeatscript/functions/round",
     })
-    expect(r.data.args[1]).toMatchObject({ kind: "number", optional: true })
+    expect(r.data.args[1]).toMatchObject({ name: "decimals", kind: "number", optional: true })
+    expect(r.data.signature).toBe("$round[number: number; decimals?: number]")
     expect(r.data.documentation).toContain("$round[number;decimals?]")
     const ext = await client.call("get_function", { name: "$dbMode" })
     expect(ext.data).toMatchObject({

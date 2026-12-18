@@ -1,9 +1,11 @@
 import { Worker } from "node:worker_threads"
 import {
+  argNames,
   bracketsOf,
   type Catalog,
   CORE,
   closest,
+  docsSlug,
   docsUrl,
   type Entry,
   enumList,
@@ -17,7 +19,7 @@ import {
   signature,
   VERSION,
 } from "@/catalog"
-import { Docs, descriptionOf, PAGE_CHARS, ToolError } from "@/docs"
+import { Docs, type FunctionDoc, PAGE_CHARS, ToolError } from "@/docs"
 import { diagnose, type RunData } from "@/run"
 
 export { ToolError }
@@ -134,12 +136,20 @@ export function createTools(options: Options): Tool[] {
   const docs = new Docs(options.docsUrl)
   const url = (pkg: string, tab: string, name: string) => docsUrl(PUBLIC_DOCS, pkg, tab, name)
   const pathOf = (pkg: string, name: string) => url(pkg, "functions", name)?.slice(PUBLIC_DOCS.length + 1)
-  const describe = async (entry: Entry) => {
-    if (entry.def.description) return firstSentence(entry.def.description)
-    const path = pathOf(entry.package, entry.def.name)
-    const page = path && (await docs.page(path))
-    return page ? firstSentence(descriptionOf(page)) : undefined
+  const functionDocs = async (): Promise<Map<string, FunctionDoc>> => {
+    const c = await catalog()
+    const slugs = [...new Set([CORE, ...c.extensions.map((e) => e.package)].map(docsSlug))].filter(
+      (s): s is string => !!s,
+    )
+    const maps = await Promise.all(slugs.map((s) => docs.functions(s)))
+    return new Map(maps.flatMap((m) => [...m]))
   }
+  const describe = (entry: Entry, fd: Map<string, FunctionDoc>) => {
+    const text = entry.def.description ?? fd.get(entry.def.name.toLowerCase())?.summary
+    return text ? firstSentence(text) : undefined
+  }
+  const sig = (def: Entry["def"], fd: Map<string, FunctionDoc>, short = true) =>
+    signature(def, short, argNames(def, fd.get(def.name.toLowerCase())?.usage))
 
   const findFunction = async (input: string) => {
     const c = await catalog()
@@ -162,7 +172,7 @@ export function createTools(options: Options): Tool[] {
       name: "search_functions",
       title: "Search DefeatScript functions",
       description:
-        "Fuzzy search over every DefeatScript function: the core language, the Discord functions, and the official extensions (DefeatDB, DefeatCanvas, DefeatMusic, DefeatLinked, DefeatMinecraft) installed in the user's project. Use it first whenever you need a function for a task (e.g. 'send embed', 'random number', 'database get') or are unsure of a function's exact name. Returns up to `limit` matches with name, short argument signature (kind? = optional, ...kind = rest), a one-line description (from docs.defeat.vn, when reachable), the package and the tier when not safe. Then call get_function for the full details of the one you pick.",
+        "Fuzzy search over every DefeatScript function: the core language, the Discord functions, and the official extensions (DefeatDB, DefeatCanvas, DefeatMusic, DefeatLinked, DefeatMinecraft) installed in the user's project. Use it first whenever you need a function for a task (e.g. 'send embed', 'random number', 'database get') or are unsure of a function's exact name. Returns up to `limit` matches with name, short argument signature (name: kind; name? = optional, ...name = rest; names come from docs.defeat.vn and are left out when it cannot be reached), a one-line description, the package and the tier when not safe. Then call get_function for the full details of the one you pick.",
       inputSchema: {
         type: "object",
         properties: {
@@ -181,14 +191,14 @@ export function createTools(options: Options): Tool[] {
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
       run: async ({ query, package: pkg, limit }) => {
         const c = await catalog()
-        const found = searchFunctions(c, query as string, pkg as string | undefined, (limit as number) ?? 20)
-        const descriptions = await Promise.all(found.map((e, i) => (i < 20 ? describe(e) : undefined)))
+        const fd = await functionDocs()
+        const found = searchFunctions(c, query as string, pkg as string | undefined, (limit as number) ?? 20, fd)
         return {
           count: found.length,
-          results: found.map((e, i) => ({
+          results: found.map((e) => ({
             name: e.def.name,
-            signature: signature(e.def),
-            ...(descriptions[i] ? { description: descriptions[i] } : {}),
+            signature: sig(e.def, fd),
+            ...(describe(e, fd) ? { description: describe(e, fd) } : {}),
             package: e.package,
             ...(e.def.tier && e.def.tier !== "safe" ? { tier: e.def.tier } : {}),
           })),
@@ -200,7 +210,7 @@ export function createTools(options: Options): Tool[] {
       name: "get_function",
       title: "Get a DefeatScript function",
       description:
-        "Full reference for one DefeatScript function by exact name (e.g. $sendMessage or sendMessage, case-insensitive): signature, every argument (kind, optional, rest, allowed enum values), tier (safe; admin = refused in sandbox mode; unsafe = refused unless allowUnsafe), whether brackets are none/optional/required, package, docs URL and `documentation`: the docs page as Markdown with the description, argument names and descriptions, output and examples (fetched from docs.defeat.vn; omitted when offline). If the name is unknown it returns an error with did-you-mean suggestions.",
+        "Full reference for one DefeatScript function by exact name (e.g. $sendMessage or sendMessage, case-insensitive): signature, every argument (name, kind, optional, rest, allowed enum values), tier (safe; admin = refused in sandbox mode; unsafe = refused unless allowUnsafe), whether brackets are none/optional/required, package, docs URL and `documentation`: the docs page as Markdown with the description, argument names and descriptions, output and examples (fetched from docs.defeat.vn; omitted when offline). If the name is unknown it returns an error with did-you-mean suggestions.",
       inputSchema: {
         type: "object",
         properties: { name: str("The function name, e.g. $sendMessage.", { maxLength: 100 }) },
@@ -212,10 +222,11 @@ export function createTools(options: Options): Tool[] {
         const { def, module, package: pkg } = await findFunction(name as string)
         const link = url(pkg, "functions", def.name)
         const path = pathOf(pkg, def.name)
-        const page = path ? await docs.page(path) : undefined
+        const [page, fd] = await Promise.all([path ? docs.page(path) : undefined, functionDocs()])
+        const names = argNames(def, fd.get(def.name.toLowerCase())?.usage)
         return {
           name: def.name,
-          signature: signature(def, false),
+          signature: signature(def, false, names),
           package: pkg,
           module,
           tier: def.tier ?? "safe",
@@ -223,6 +234,7 @@ export function createTools(options: Options): Tool[] {
           ...(def.ignoreArgs ? { ignoreArgs: true } : {}),
           args: (def.args ?? []).map((a, i) => ({
             position: i + 1,
+            ...(names?.[i] ? { name: names[i] } : {}),
             kind: a.kind,
             optional: a.isOptional,
             rest: a.isRest,
@@ -434,10 +446,11 @@ export function createTools(options: Options): Tool[] {
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
       run: async ({ query, limit }) => {
         const pages = await docs.search(query as string, (limit as number) ?? 8)
-        const fns = searchFunctions(await catalog(), query as string, undefined, 5)
+        const fd = await functionDocs()
+        const fns = searchFunctions(await catalog(), query as string, undefined, 5, fd)
         return {
           pages,
-          functions: fns.map((e) => ({ name: e.def.name, signature: signature(e.def), package: e.package })),
+          functions: fns.map((e) => ({ name: e.def.name, signature: sig(e.def, fd), package: e.package })),
           ...(pages.length ? {} : { hint: 'No page matched. Call read_docs with path "" for the full index.' }),
         }
       },

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0
+
+- `search_functions` matches what a function does for every package, extensions included: searching "allowlist" finds `$mcAllow`. Extension functions used to match by name only.
+- Signatures name their arguments: `$sendMessage[channelID: string; content?: string; returnID?: bool]` instead of `$sendMessage[string; string?; bool?]`, and each argument of `get_function` has its `name`.
+- Descriptions and argument names come from one function list per package on docs.defeat.vn, fetched once an hour, instead of up to 20 pages per search. A search no longer waits on slow pages, and one slow page no longer cuts `get_function` off from the docs for a minute.
+- `search_docs` also reads `llms.txt` links written as full URLs.
+
 ## 1.0.1
 
 - `run_code` runs each piece of code in its own worker thread, one run at a time, with a 256 MB memory limit on Node and Deno. Code that filled memory used to crash the whole server; now it stops with a `limit` error. A function that ignores the time limit is stopped 1 second after it.

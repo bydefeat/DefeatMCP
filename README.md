@@ -94,7 +94,7 @@ With Bun: `bunx @bydefeat/defeat.mcp`. With Deno: `deno run -A npm:@bydefeat/def
 
 | Tool | What it does |
 | --- | --- |
-| `search_functions` | Fuzzy search by name or by what a function does, optionally in one package. Name, argument signature, one-line description, package. |
+| `search_functions` | Fuzzy search by name or by what a function does, optionally in one package. Name, argument signature with argument names, one-line description, package. |
 | `get_function` | Everything about one function: arguments (kind, optional, rest, enum values), tier, brackets, docs URL and its docs page. |
 | `list_events` / `get_event` | The events a command can listen to, with their gateway dispatch and intents, including extension events. |
 | `list_enums` / `get_enum` | The named enums, their values and the functions that take them. |
@@ -106,7 +106,7 @@ With Bun: `bunx @bydefeat/defeat.mcp`. With Deno: `deno run -A npm:@bydefeat/def
 
 There is also a `write_defeatscript` prompt that walks the assistant through search, docs, check and run.
 
-Descriptions and docs pages come from docs.defeat.vn, read through its `llms.txt` and Markdown pages and kept in memory for an hour. Without a connection, everything else still works.
+Descriptions, argument names and docs pages come from docs.defeat.vn, read through its `llms.txt`, one function list per package and the Markdown pages, and kept in memory for an hour. Without a connection, everything else still works.
 
 ## run_code
 

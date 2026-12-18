@@ -14,9 +14,15 @@ export interface DocLink {
   description: string
 }
 
+export interface FunctionDoc {
+  usage?: string
+  summary: string
+}
+
 export class Docs {
   readonly base: string
   private readonly cache = new Map<string, { at: number; text: string | undefined }>()
+  private readonly parsed = new Map<string, { text: string; map: Map<string, FunctionDoc> }>()
   private cached = 0
   private downUntil = 0
 
@@ -89,6 +95,20 @@ export class Docs {
     }
   }
 
+  async functions(slug: string): Promise<Map<string, FunctionDoc>> {
+    const text = await this.page(`${slug}/functions`)
+    const hit = this.parsed.get(slug)
+    if (!text) return hit?.map ?? new Map()
+    if (hit?.text === text) return hit.map
+    const map = new Map<string, FunctionDoc>()
+    for (const line of text.split(/\r?\n/)) {
+      const m = /^- \[(\$[^\]]+)\]\([^)]*\):\s*(?:`([^`]*)`\s*)?(.*)$/.exec(line)
+      if (m) map.set((m[1] as string).toLowerCase(), { usage: m[2], summary: (m[3] ?? "").trim() })
+    }
+    this.parsed.set(slug, { text, map })
+    return map
+  }
+
   async index(): Promise<DocLink[]> {
     const text = await this.fetch("/llms.txt")
     if (text === undefined) throw new ToolError(`${this.base}/llms.txt was not found`)
@@ -96,7 +116,7 @@ export class Docs {
     let pkg = ""
     for (const line of text.split(/\r?\n/)) {
       if (line.startsWith("## ")) pkg = line.slice(3).trim()
-      const page = /^- \[(.+?)\]\(\/llms\.mdx\/(.+?)\.md\):?\s*(.*)$/.exec(line)
+      const page = /^- \[(.+?)\]\((?:https?:\/\/[^/)]+)?\/llms\.mdx\/(.+?)\.md\):?\s*(.*)$/.exec(line)
       if (page)
         links.push({ title: page[1] as string, path: page[2] as string, package: pkg, description: page[3] ?? "" })
       const ref = /^- Reference: \/(\S+)$/.exec(line)
@@ -134,14 +154,6 @@ export class Docs {
       .slice(0, limit)
       .map(([l]) => l)
   }
-}
-
-export const descriptionOf = (markdown: string): string => {
-  const lines = markdown.split(/\r?\n/)
-  const start = lines.findIndex((l) => l.trim() && !l.startsWith("#"))
-  if (start < 0) return ""
-  const end = lines.findIndex((l, i) => i > start && !l.trim())
-  return lines.slice(start, end < 0 ? undefined : end).join(" ")
 }
 
 async function readCapped(res: Response): Promise<string> {
