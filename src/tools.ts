@@ -13,9 +13,9 @@ import {
   eventList,
   firstSentence,
   loadCatalog,
-  OFFICIAL,
   older,
   registryFor,
+  SIMULATED,
   samePackage,
   searchFunctions,
   signature,
@@ -222,7 +222,7 @@ export function createTools(options: Options): Tool[] {
             maxLength: 200,
           }),
           package: str(
-            "Only search one package: defeatscript (core + Discord), defeat.db, defeat.canvas, defeat.music, defeat.linked or defeat.minecraft.",
+            "Only search one package: defeatscript (core + Discord), defeat.db, defeat.canvas, defeat.music, defeat.linked, defeat.minecraft, defeat.giveaways or defeat.topgg.",
             { maxLength: 100 },
           ),
           limit: int("Maximum results (default 20).", 1, 100),
@@ -584,7 +584,7 @@ export function createTools(options: Options): Tool[] {
     const c = await catalog()
     const own = !c.project || older(c.project, SIM_VERSION)
     const wanted = args.extensions as string[] | undefined
-    const usable = own ? [] : c.extensions.filter((e) => OFFICIAL.includes(e.package))
+    const usable = own ? [] : c.extensions.filter((e) => SIMULATED.includes(e.package))
     const extensions = usable.filter(
       (e) => !wanted || wanted.some((w) => samePackage(w, e.package) || w === e.specifier),
     )

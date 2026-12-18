@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- DefeatGiveaways (`@bydefeat/defeat.giveaways`) and DefeatTopgg (`@bydefeat/defeat.topgg`) are official extensions: loaded when installed, listed by `list_packages`, searchable with `package`. `simulate` loads only the extensions the simulator knows (DefeatDB, DefeatCanvas, DefeatMusic, DefeatLinked, DefeatMinecraft).
+
 ## 1.3.0
 
 - `simulate` runs Discord code on a simulated Discord (`@bydefeat/defeat.sim`) and returns, for each step (`say`, `click`, `pick`, `submit`, `slash`, `event`), the bot's new replies, the `$log` lines and the errors with line and column, plus the simulated users, roles and channels. Extra `commands` answer buttons and menus; `type: "slash"` makes a slash command. The code is checked first. The simulator runs in one warm child process, one call at a time, with 256 MB and 10 seconds per call, and never reaches Discord.

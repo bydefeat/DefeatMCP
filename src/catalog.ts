@@ -15,13 +15,14 @@ import {
 } from "@bydefeat/defeatscript"
 
 export const CORE = "@bydefeat/defeatscript"
-export const OFFICIAL = [
+export const SIMULATED = [
   "@bydefeat/defeat.db",
   "@bydefeat/defeat.canvas",
   "@bydefeat/defeat.music",
   "@bydefeat/defeat.linked",
   "@bydefeat/defeat.minecraft",
 ]
+export const OFFICIAL = [...SIMULATED, "@bydefeat/defeat.giveaways", "@bydefeat/defeat.topgg"]
 
 export interface Entry {
   def: FunctionDef
