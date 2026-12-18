@@ -23,8 +23,8 @@ import {
   versionWarning,
 } from "@/catalog"
 import { Docs, type FunctionDoc, PAGE_CHARS, ToolError } from "@/docs"
-import { diagnose, networkCalls, type RunData } from "@/run"
-import { type Command, OWN_ROOT, SIM, Simulator, type Step, simWorker } from "@/simulate"
+import { diagnose, dispatchCalls, networkCalls, type RunData } from "@/run"
+import { type Command, OWN_ROOT, SIM, Simulator, type Step, simVersion, simWorker } from "@/simulate"
 
 export { ToolError }
 
@@ -104,6 +104,7 @@ const isPlain = (v: unknown): v is Args => typeof v === "object" && v !== null &
 
 const ACTIONS = ["say", "click", "pick", "submit", "slash", "event"]
 const SIM_VERSION = "1.5.2"
+const SAFE_SIM = "1.2.0"
 
 function stepOf(raw: Args, i: number): Step {
   const fail = (why: string) => new ToolError(`steps[${i}]: ${why}`)
@@ -485,7 +486,7 @@ export function createTools(options: Options): Tool[] {
     {
       name: "simulate",
       title: "Simulate a DefeatScript bot",
-      description: `Runs DefeatScript Discord code on a simulated Discord (@bydefeat/defeat.sim: a fixed guild with users alice, bob, charlie, dana, channels, roles; no real Discord) and returns, for each step, the bot's new replies (content, embeds, components, files, flags), the $log lines and the errors with line and column, plus the simulated world (user, role and channel ids) to use in later steps. \`code\` is one command; with no \`type\` it is a prefix command named \`name\` (default test) run by "!name". Steps act in order on one fresh session: { "say": "!test hi" }, { "click": "customId" }, { "pick": "customId", "values": ["a"] }, { "submit": "modalCustomId", "values": { "field": "text" } }, { "slash": "/name option:value" }, { "event": "guildMemberAdd", "data": {} }; each may name a "user" (name or id). Add \`commands\` for the other commands the flow needs, e.g. the interactionCreate command named after a button's customId. The code is checked first and diagnostics come back instead of running it. Limits: ${options.allowUnsafe ? "unsafe and admin functions allowed" : "no unsafe or admin functions"}, ${options.allowNetwork ? "network allowed except Discord" : "no network ($http*/$ws* are refused)"}, 10 s per call.`,
+      description: `Runs DefeatScript Discord code on a simulated Discord (@bydefeat/defeat.sim: a fixed guild with users alice, bob, charlie, dana, channels, roles; no real Discord) and returns, for each step, the bot's new replies (content, embeds, components, files, flags), the $log lines and the errors with line and column, plus the simulated world (user, role and channel ids) to use in later steps. \`code\` is one command; with no \`type\` it is a prefix command named \`name\` (default test) run by "!name". Steps act in order on one fresh session: { "say": "!test hi" }, { "click": "customId" }, { "pick": "customId", "values": ["a"] }, { "submit": "modalCustomId", "values": { "field": "text" } }, { "slash": "/name option:value" }, { "event": "guildMemberAdd", "data": {} }; each may name a "user" (name or id). Add \`commands\` for the other commands the flow needs, e.g. the interactionCreate command named after a button's customId. The code is checked first and diagnostics come back instead of running it. Limits: ${options.allowUnsafe ? "unsafe and admin functions allowed" : "no unsafe or admin functions and no $callFunction"}, ${options.allowNetwork ? "network allowed except Discord" : "no network ($http*/$ws* are refused)"}, 10 s per call.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -513,7 +514,7 @@ export function createTools(options: Options): Tool[] {
             type: "array",
             items: { type: "string" },
             description:
-              'Extensions to load, e.g. ["defeat.db"]. Default: every official extension installed in the project.',
+              'Extensions to load, e.g. ["defeat.db"]. Default: DefeatDB, DefeatCanvas, DefeatMusic, DefeatLinked and DefeatMinecraft when installed; DefeatGiveaways and DefeatTopgg are not simulated.',
           },
         },
         required: ["code"],
@@ -581,6 +582,11 @@ export function createTools(options: Options): Tool[] {
       throw new ToolError(
         `simulate needs ${SIM}, which is not installed. Install it in the project with npm i -D ${SIM} (or next to DefeatMCP), then call simulate again.`,
       )
+    const found = simVersion(worker)
+    if (!options.allowUnsafe && older(found, SAFE_SIM))
+      throw new ToolError(
+        `simulate needs ${SIM} ${SAFE_SIM} or later, which refuses unsafe and admin functions at run time; ${found} is installed. Update it with npm i -D ${SIM}@latest, then call simulate again.`,
+      )
     const c = await catalog()
     const own = !c.project || older(c.project, SIM_VERSION)
     const wanted = args.extensions as string[] | undefined
@@ -631,12 +637,15 @@ export function createTools(options: Options): Tool[] {
         command.code,
         registry,
         { sandbox: !options.allowUnsafe, allowUnsafe: options.allowUnsafe === true },
-        options.allowNetwork ? undefined : networkCalls,
+        (ast) => [
+          ...(options.allowNetwork ? [] : networkCalls(ast)),
+          ...(options.allowUnsafe ? [] : dispatchCalls(ast)),
+        ],
       ).diagnostics.map((d) => ({ command: command.name ?? command.type, ...d })),
     )
     if (diagnostics.length)
       return { ok: false, diagnostics: diagnostics.slice(0, 50), ...(warnings.length ? { warnings } : {}) }
-    simulator ??= new Simulator(worker, options.allowNetwork)
+    simulator ??= new Simulator(worker, options.allowNetwork, options.allowUnsafe === true)
     const result = await simulator.simulate(
       own ? OWN_ROOT : options.root,
       commands,

@@ -88,6 +88,20 @@ export const networkCalls = (parts: readonly Part[], out: unknown[] = []): unkno
   return out
 }
 
+export const dispatchCalls = (parts: readonly Part[], out: unknown[] = []): unknown[] => {
+  for (const p of parts)
+    if (p.kind === "call") {
+      if (p.name.toLowerCase() === "$callfunction")
+        out.push({
+          span: p.span,
+          code: "unsafe",
+          reason: `${p.name} calls a function by a name known only at run time, which is refused here (start the server with --allow-unsafe to allow it)`,
+        })
+      for (const a of p.args ?? []) dispatchCalls(a, out)
+    }
+  return out
+}
+
 const logs: string[] = []
 const log = (line: string) => {
   if (logs.length < MAX_LOGS) logs.push(line.slice(0, 4000))

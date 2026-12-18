@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.1
+
+- Security: `simulate` ran unsafe functions without `--allow-unsafe` when `$callFunction` reached them, e.g. `$callFunction[exec;...]` ran a shell command and `$callFunction[readFile;...]` read a file. The simulator now refuses unsafe and admin functions at run time too, so a name computed at run time cannot get through, and the check refuses `$callFunction` without `--allow-unsafe`. Needs `@bydefeat/defeat.sim` 1.2.0 or later; `simulate` asks to update an older one. `run_code` was not affected: it runs only core functions.
+- The simulator's child process stops when the server gets `SIGINT` or `SIGTERM`, and a child that fails to start is started again on the next call.
+- The simulator's network guard also refuses Discord host names written with a trailing dot (`discord.com.`).
+- `simulate`'s `extensions` argument lists the extensions it can load.
+
 ## 1.4.0
 
 - DefeatGiveaways (`@bydefeat/defeat.giveaways`) and DefeatTopgg (`@bydefeat/defeat.topgg`) are official extensions: loaded when installed, listed by `list_packages`, searchable with `package`. `simulate` loads only the extensions the simulator knows (DefeatDB, DefeatCanvas, DefeatMusic, DefeatLinked, DefeatMinecraft).

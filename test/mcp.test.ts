@@ -505,6 +505,43 @@ describe("simulate", () => {
     expect((await client.call("simulate", { code: "x", steps: ["say"] })).isError).toBe(true)
     expect((await client.call("simulate", { code: "x", steps: [{ pick: "menu" }] })).text).toContain("values")
   })
+
+  test("$callFunction cannot reach unsafe functions without --allow-unsafe", async () => {
+    for (const code of [
+      "$callFunction[exec;echo PWNED]",
+      "$callFunction[readFile;package.json]",
+      "$callFunction[$replace[exxec;xx;x];echo PWNED]",
+    ]) {
+      const r = await client.call("simulate", { code })
+      expect(r.data.ok).toBe(false)
+      expect(r.data.diagnostics.map((d: { code: string }) => d.code)).toEqual(["unsafe"])
+      const run = await client.call("run_code", { code })
+      expect(run.data.ok).toBe(false)
+      expect(JSON.stringify(run.data)).not.toContain("PWNED")
+    }
+    const { Simulator, simWorker, OWN_ROOT } = await import("../src/simulate")
+    const sim = new Simulator(simWorker(OWN_ROOT) as string, false, false)
+    const r = await sim.simulate(
+      OWN_ROOT,
+      [
+        { name: "test", code: "$callFunction[$replace[exxec;xx;x];echo PWNED]" },
+        { name: "read", code: `$callFunction[readFile;${join(repo, "package.json")}]` },
+      ],
+      [],
+      [
+        { label: "say", method: "say", params: { text: "!test" } },
+        { label: "say", method: "say", params: { text: "!read" } },
+      ],
+    )
+    expect(r.ok).toBe(false)
+    expect(JSON.stringify(r)).not.toContain("PWNED")
+    expect(JSON.stringify(r)).not.toContain("defeat.mcp")
+    const steps = r.steps as { errors: { message: string }[] }[]
+    expect(steps.map((s) => s.errors[0]?.message)).toEqual([
+      "$callFunction: $exec is unsafe and disabled (enable allowUnsafe to use it) (at 1:1)",
+      "$callFunction: $readFile is unsafe and disabled (enable allowUnsafe to use it) (at 1:1)",
+    ])
+  }, 30_000)
 })
 
 test("run_code survives a memory blowup", async () => {

@@ -50,4 +50,5 @@ console.log = toStderr
 console.info = toStderr
 console.debug = toStderr
 console.warn = toStderr
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => process.exit(0))
 serveStdio(options)

@@ -1,6 +1,7 @@
 import { type ChildProcess, fork } from "node:child_process"
+import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import type { Readable } from "node:stream"
 import { fileURLToPath } from "node:url"
 import { locate } from "@bydefeat/defeatscript"
@@ -52,9 +53,12 @@ export const simWorker = (root: string): string | undefined => {
   return undefined
 }
 
+export const simVersion = (worker: string): string =>
+  JSON.parse(readFileSync(join(dirname(worker), "..", "package.json"), "utf8")).version
+
 const guard = (allowNetwork: boolean) =>
   `data:text/javascript,${encodeURIComponent(
-    `const f=globalThis.fetch;globalThis.fetch=(i,o)=>{const h=new URL(i instanceof Request?i.url:String(i)).hostname;return /(^|\\.)discord(app)?\\.(com|gg)$/.test(h)||(${!allowNetwork}&&!["localhost","127.0.0.1","[::1]"].includes(h))?Promise.reject(new Error("The simulator refuses network access to "+h)):f(i,o)}`,
+    `const f=globalThis.fetch;globalThis.fetch=(i,o)=>{const h=new URL(i instanceof Request?i.url:String(i)).hostname.replace(/\\.$/,"");return /(^|\\.)discord(app)?\\.(com|gg)$/.test(h)||(${!allowNetwork}&&!["localhost","127.0.0.1","[::1]"].includes(h))?Promise.reject(new Error("The simulator refuses network access to "+h)):f(i,o)}`,
   )}`
 
 const worldOf = (w: World) => ({
@@ -76,11 +80,13 @@ export class Simulator {
   private queue: Promise<unknown> = Promise.resolve()
   private readonly worker: string
   private readonly allowNetwork: boolean
+  private readonly allowUnsafe: boolean
   private readonly kill = () => this.child?.kill()
 
-  constructor(worker: string, allowNetwork: boolean) {
+  constructor(worker: string, allowNetwork: boolean, allowUnsafe: boolean) {
     this.worker = worker
     this.allowNetwork = allowNetwork
+    this.allowUnsafe = allowUnsafe
   }
 
   private log(line: string) {
@@ -112,15 +118,19 @@ export class Simulator {
       if (m.error !== undefined) p.reject(new Error(m.error))
       else p.resolve(m.result)
     })
-    child.on("exit", () => {
+    const gone = () => {
       process.off("exit", this.kill)
       if (this.child === child) this.child = undefined
       for (const [id, p] of this.pending) {
         this.pending.delete(id)
         p.reject(new Error("The simulator stopped"))
       }
+    }
+    child.on("exit", gone)
+    child.on("error", () => {
+      gone()
+      child.kill()
     })
-    child.on("error", () => child.kill())
     process.once("exit", this.kill)
     child.unref()
     ;(child.channel as { unref?: () => void } | undefined)?.unref?.()
@@ -200,6 +210,8 @@ export class Simulator {
             .filter((c) => c.type === "slash")
             .map((c) => ({ data: { name: c.name, description: "Simulated command" }, code: c.code })),
           extensions,
+          allowUnsafe: this.allowUnsafe,
+          sandbox: !this.allowUnsafe,
         },
         left(),
       )) as {
