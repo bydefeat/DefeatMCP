@@ -43,6 +43,7 @@ export interface Catalog {
   extensions: Extension[]
   failed: { specifier: string; error: string }[]
   missing: string[]
+  project?: string
 }
 
 const NAME = /^\$[A-Za-z_][A-Za-z0-9_]*$/
@@ -151,7 +152,27 @@ export async function loadCatalog(root: string, extra: string[] = []): Promise<C
     }
   }
   catalog.missing = catalog.missing.filter((m) => !catalog.extensions.some((x) => x.package === m))
+  const core = await locate(CORE, root).catch(() => undefined)
+  const own = core ? await packageOf(dirname(core), true) : undefined
+  if (own?.name === CORE && own.version) catalog.project = own.version
   return catalog
+}
+
+const parts = (v: string) => v.split(/[.-]/).slice(0, 3).map(Number)
+const older = (a: string, b: string) => {
+  const [x, y] = [parts(a), parts(b)]
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0)
+  return false
+}
+
+export const versionWarning = (catalog: Catalog): string | undefined => {
+  const p = catalog.project
+  if (!p || p === VERSION) return undefined
+  if (older(p, VERSION))
+    return `The project has DefeatScript ${p} and this server checks with ${VERSION}: code that uses functions added after ${p} passes here but fails in the bot. Update the bot with npm i @bydefeat/defeatscript@latest.`
+  if (older(VERSION, p))
+    return `The project has DefeatScript ${p} but this server knows ${VERSION}: functions added after ${VERSION} count as unknown. Restart the server with npx -y @bydefeat/defeat.mcp@latest.`
+  return undefined
 }
 
 export function registryFor(catalog: Catalog, packages?: string[]): Registry {

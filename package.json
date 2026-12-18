@@ -1,6 +1,6 @@
 {
   "name": "@bydefeat/defeat.mcp",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Model Context Protocol server for DefeatScript: lets AI assistants search the functions and docs, check code and run it in a sandbox.",
   "type": "module",
   "license": "LGPL-3.0-or-later",

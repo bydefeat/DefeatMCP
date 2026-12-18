@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- `list_packages` shows the DefeatScript version installed in the project (`projectDefeatscript`). When it differs from the one DefeatMCP checks with, `list_packages` and `check_code` add a warning: an older project fails on functions that pass here, a newer one has functions DefeatMCP does not know yet.
+- `list_events` gives each event a one-line `description` from docs.defeat.vn.
+- The instructions sent to the client and `read_docs` point to `defeatscript/functions`, which lists every function with its usage, by module.
+
 ## 1.1.0
 
 - `search_functions` matches what a function does for every package, extensions included: searching "allowlist" finds `$mcAllow`. Extension functions used to match by name only.

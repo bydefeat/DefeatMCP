@@ -18,6 +18,7 @@ import {
   searchFunctions,
   signature,
   VERSION,
+  versionWarning,
 } from "@/catalog"
 import { Docs, type FunctionDoc, PAGE_CHARS, ToolError } from "@/docs"
 import { diagnose, type RunData } from "@/run"
@@ -136,14 +137,15 @@ export function createTools(options: Options): Tool[] {
   const docs = new Docs(options.docsUrl)
   const url = (pkg: string, tab: string, name: string) => docsUrl(PUBLIC_DOCS, pkg, tab, name)
   const pathOf = (pkg: string, name: string) => url(pkg, "functions", name)?.slice(PUBLIC_DOCS.length + 1)
-  const functionDocs = async (): Promise<Map<string, FunctionDoc>> => {
+  const listDocs = async (tab: "functions" | "events"): Promise<Map<string, FunctionDoc>> => {
     const c = await catalog()
     const slugs = [...new Set([CORE, ...c.extensions.map((e) => e.package)].map(docsSlug))].filter(
       (s): s is string => !!s,
     )
-    const maps = await Promise.all(slugs.map((s) => docs.functions(s)))
+    const maps = await Promise.all(slugs.map((s) => docs.list(s, tab)))
     return new Map(maps.flatMap((m) => [...m]))
   }
+  const functionDocs = () => listDocs("functions")
   const describe = (entry: Entry, fd: Map<string, FunctionDoc>) => {
     const text = entry.def.description ?? fd.get(entry.def.name.toLowerCase())?.summary
     return text ? firstSentence(text) : undefined
@@ -253,7 +255,7 @@ export function createTools(options: Options): Tool[] {
       name: "list_events",
       title: "List DefeatScript events",
       description:
-        "Lists every event a DefeatScript command can listen to (the command's `type`, e.g. messageCreate, interactionCreate, guildMemberAdd), including events added by installed extensions. Each entry has the Discord gateway dispatch name and the gateway intents it needs. Use get_event for one event's details.",
+        "Lists every event a DefeatScript command can listen to (the command's `type`, e.g. messageCreate, interactionCreate, guildMemberAdd), including events added by installed extensions. Each entry has a one-line description (from docs.defeat.vn, when reachable), the Discord gateway dispatch name and the gateway intents it needs. Use get_event for one event's details.",
       inputSchema: {
         type: "object",
         properties: { package: str("Only list events of one package, e.g. defeatscript or defeat.music.") },
@@ -261,8 +263,15 @@ export function createTools(options: Options): Tool[] {
       },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
       run: async ({ package: pkg }) => {
-        const list = eventList(await catalog()).filter((e) => !pkg || samePackage(pkg as string, e.package))
-        return { count: list.length, events: list }
+        const [c, ed] = await Promise.all([catalog(), listDocs("events")])
+        const list = eventList(c).filter((e) => !pkg || samePackage(pkg as string, e.package))
+        return {
+          count: list.length,
+          events: list.map((e) => {
+            const summary = ed.get(e.name.toLowerCase())?.summary
+            return summary ? { ...e, description: firstSentence(summary) } : e
+          }),
+        }
       },
     },
     {
@@ -349,8 +358,11 @@ export function createTools(options: Options): Tool[] {
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
       run: async () => {
         const c = await catalog()
+        const warning = versionWarning(c)
         return {
           defeatscript: VERSION,
+          ...(c.project ? { projectDefeatscript: c.project } : {}),
+          ...(warning ? { warning } : {}),
           root: options.root,
           extensions: c.extensions.map((e) => ({
             package: e.package,
@@ -396,6 +408,13 @@ export function createTools(options: Options): Tool[] {
           sandbox: sandbox === true,
           allowUnsafe: allowUnsafe === true,
         })
+        const version = versionWarning(c)
+        const warnings = [
+          ...(missing.length
+            ? [`Not installed in ${options.root}: ${missing.join(", ")}. Their functions count as unknown.`]
+            : []),
+          ...(version ? [version] : []),
+        ]
         return {
           ok: diagnostics.length === 0,
           diagnostics,
@@ -403,13 +422,7 @@ export function createTools(options: Options): Tool[] {
           extensions: c.extensions
             .filter((e) => !wanted || wanted.some((w) => samePackage(w, e.package) || w === e.specifier))
             .map((e) => e.package),
-          ...(missing.length
-            ? {
-                warnings: [
-                  `Not installed in ${options.root}: ${missing.join(", ")}. Their functions count as unknown.`,
-                ],
-              }
-            : {}),
+          ...(warnings.length ? { warnings } : {}),
         }
       },
     },
@@ -458,7 +471,7 @@ export function createTools(options: Options): Tool[] {
     {
       name: "read_docs",
       title: "Read a DefeatScript docs page",
-      description: `Reads one page of https://docs.defeat.vn as Markdown. \`path\` is a docs path or URL such as defeatscript/guide/syntax, defeatscript/functions/sendmessage, defeat-db/guide, defeatscript/events/messagecreate or a docsPath returned by other tools; an empty path returns the index of all pages (llms.txt). Long pages are cut at ${PAGE_CHARS} characters; pass \`offset\` to read on.`,
+      description: `Reads one page of https://docs.defeat.vn as Markdown. \`path\` is a docs path or URL such as defeatscript/guide/syntax, defeatscript/functions/sendmessage, defeat-db/guide, defeatscript/events/messagecreate or a docsPath returned by other tools; an empty path returns the index of all pages (llms.txt). defeatscript/functions (or defeat-db/functions, ...) lists every function of a package by module, each with its usage and one line, a quick way to learn what exists. Long pages are cut at ${PAGE_CHARS} characters; pass \`offset\` to read on.`,
       inputSchema: {
         type: "object",
         properties: {

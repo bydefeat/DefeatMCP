@@ -17,7 +17,7 @@ const TTL = 5 * 60 * 1000
 const serverInfo = { name: pkg.name, title: "DefeatMCP", version: pkg.version }
 const capabilities = { tools: { listChanged: false }, prompts: { listChanged: false } }
 const instructions =
-  "DefeatScript is a $function language for Discord bots. Before writing DefeatScript, find functions with search_functions and get_function, and guides with search_docs and read_docs. Check every piece of code you write with check_code and fix it until ok is true. Use run_code to try core logic (no Discord)."
+  'DefeatScript is a $function language for Discord bots. Before writing DefeatScript, find functions with search_functions and get_function, and guides with search_docs and read_docs. Check every piece of code you write with check_code and fix it until ok is true. Use run_code to try core logic (no Discord). read_docs("defeatscript/functions") lists every function with its usage, by module.'
 
 const prompts = [
   {

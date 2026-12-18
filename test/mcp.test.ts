@@ -105,6 +105,11 @@ const PAGES: Record<string, string> = {
     "",
     "- [$round](/llms.mdx/defeatscript/functions/round.md): `$round[number;decimals?]` Rounds a number to the given number of decimal places. More text.",
   ].join("\n"),
+  "/llms.mdx/defeatscript/events.md": [
+    "# DefeatScript Events (/defeatscript/events)",
+    "",
+    "- [messageCreate](/llms.mdx/defeatscript/events/messagecreate.md): Runs for every message the bot can see. More.",
+  ].join("\n"),
   "/llms.mdx/defeat-db/functions.md": [
     "# DefeatDB Functions (/defeat-db/functions)",
     "",
@@ -146,6 +151,18 @@ beforeAll(async () => {
       { name: "$dbMode", args: [{ kind: "enum", isOptional: false, isRest: false, values: ["asc", "desc"] }], run() {} },
     ] })\nconsole.log("noise on stdout from an extension")\n`,
   )
+  const core = join(fixture, "node_modules", "@bydefeat", "defeatscript")
+  mkdirSync(core, { recursive: true })
+  writeFileSync(
+    join(core, "package.json"),
+    JSON.stringify({
+      name: "@bydefeat/defeatscript",
+      version: "1.0.0",
+      type: "module",
+      exports: { ".": "./index.js" },
+    }),
+  )
+  writeFileSync(join(core, "index.js"), "export {}\n")
   writeFileSync(join(fixture, "broken.mjs"), "export const nothing = 1\n")
   client = new Client(["--root", fixture, "--docs-url", `http://127.0.0.1:${docs.port}`, "--extension", "./broken.mjs"])
 })
@@ -360,6 +377,9 @@ describe("functions", () => {
     const names = events.data.events.map((e: { name: string }) => e.name)
     expect(names).toContain("messageCreate")
     expect(names).toContain("dbReady")
+    expect(events.data.events.find((e: { name: string }) => e.name === "messageCreate").description).toBe(
+      "Runs for every message the bot can see.",
+    )
     const one = await client.call("get_event", { name: "MESSAGECREATE" })
     expect(one.data).toMatchObject({ name: "messageCreate", dispatch: "MESSAGE_CREATE" })
     expect(one.data.intents).toContain("GuildMessages")
@@ -379,6 +399,11 @@ describe("functions", () => {
     ])
     expect(r.data.notInstalled).toContain("@bydefeat/defeat.canvas")
     expect(r.data.failed[0]).toMatchObject({ specifier: "./broken.mjs" })
+    expect(r.data.projectDefeatscript).toBe("1.0.0")
+    expect(r.data.warning).toContain("The project has DefeatScript 1.0.0")
+    const checked = await client.call("check_code", { code: "hi" })
+    expect(checked.data.ok).toBe(true)
+    expect(checked.data.warnings).toEqual([r.data.warning])
   })
 })
 

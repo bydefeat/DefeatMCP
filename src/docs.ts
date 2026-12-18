@@ -95,17 +95,18 @@ export class Docs {
     }
   }
 
-  async functions(slug: string): Promise<Map<string, FunctionDoc>> {
-    const text = await this.page(`${slug}/functions`)
-    const hit = this.parsed.get(slug)
+  async list(slug: string, tab: "functions" | "events"): Promise<Map<string, FunctionDoc>> {
+    const key = `${slug}/${tab}`
+    const text = await this.page(key)
+    const hit = this.parsed.get(key)
     if (!text) return hit?.map ?? new Map()
     if (hit?.text === text) return hit.map
     const map = new Map<string, FunctionDoc>()
     for (const line of text.split(/\r?\n/)) {
-      const m = /^- \[(\$[^\]]+)\]\([^)]*\):\s*(?:`([^`]*)`\s*)?(.*)$/.exec(line)
+      const m = /^- \[([^\]]+)\]\([^)]*\):\s*(?:`([^`]*)`\s*)?(.*)$/.exec(line)
       if (m) map.set((m[1] as string).toLowerCase(), { usage: m[2], summary: (m[3] ?? "").trim() })
     }
-    this.parsed.set(slug, { text, map })
+    this.parsed.set(key, { text, map })
     return map
   }
 
